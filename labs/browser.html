@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在浏览器里观察 Cookie 与 CORS</title>
+<style>
+  body { font: 1rem/1.7 system-ui, sans-serif; max-width: 52rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.65rem; }
+  li { margin: .55rem 0; }
+  code { overflow-wrap: anywhere; }
+</style>
+<h1>在浏览器里观察 Cookie 与 CORS</h1>
+<p>打开开发者工具的网络面板，然后刷新页面。页面源为 <code id="page"></code>，API 源为 <code id="api"></code>。</p>
+<ol id="results"></ol>
+<script type="module">
+  const api = "__API_ORIGIN__";
+  document.querySelector("#page").textContent = location.origin;
+  document.querySelector("#api").textContent = api;
+  const results = document.querySelector("#results");
+  function report(ok, text) {
+    const item = document.createElement("li");
+    item.textContent = (ok ? "通过 · " : "失败 · ") + text;
+    results.append(item);
+  }
+  async function expectBlocked(path, options) {
+    try {
+      await fetch(api + path, options);
+      return false;
+    } catch (error) {
+      if (error instanceof TypeError) return true;
+      throw error;
+    }
+  }
+  try {
+    const start = await fetch("/lab/session/start", { method: "POST" });
+    const me = await (await fetch("/lab/session/me")).text();
+    const other = await (await fetch("/other/me")).text();
+    report(start.status === 204 && me === "member" && other === "guest",
+           "两个路径上的身份分别为 " + me + " 和 " + other);
+    const visible = document.cookie.split(";").some(s => s.trim().startsWith("http_notes_sid="));
+    report(!visible && me === "member", "HttpOnly 会话随请求发送，页面脚本读取会话 Cookie 的结果为 " + visible);
+    const options = { method: "PUT", headers: { "X-Lab-Mode": "review" }, credentials: "include" };
+    const response = await fetch(api + "/cors/allow", options);
+    const value = await response.text();
+    report(response.status === 200 && value === "accepted", "允许的跨源 PUT 返回 " + response.status + " " + value);
+    report(await expectBlocked("/cors/deny", options), "被拒绝的预检使 fetch 抛出 TypeError，网络面板中只有 OPTIONS");
+    report(await expectBlocked("/cors/hidden"), "简单 GET 到达 API，浏览器因缺少共享许可而拒绝脚本读取响应");
+  } catch (error) {
+    report(false, error.message);
+  } finally {
+    results.dataset.complete = "true";
+  }
+</script>
+</html>
